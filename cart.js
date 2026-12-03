@@ -243,22 +243,32 @@ function updateOrderSummary() {
     }
 }
 
-// Send cart to server with table number
-function sendCartToServer() {
-    const tableNumber = document.getElementById("table-number").value.trim();
-    const bookingTime = document.getElementById("booking-time").value.trim();
+// Save the current cart as an order in Firebase Firestore.
+async function sendCartToServer() {
+    const tableInput = document.getElementById("table-number");
+    const bookingInput = document.getElementById("booking-time");
 
-    const bookingTimeFormatted = bookingTime.replace("T", " ") + ":00";
-    const user = JSON.parse(localStorage.getItem('userInfo'));
+    const tableNumber = Number(tableInput.value);
+    const bookingTime = bookingInput.value;
 
-    if (!user || !user.email || user.email.trim() === "") {
-        alert("Please sign in with Google to book a table.");
-        window.location.href = "signin.html";
+    if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 12) {
+        alert("Please enter a valid table number between 1 and 12.");
         return;
     }
 
-    if (!tableNumber || !bookingTime) {
-        alert("Please enter both table number and booking date & time before proceeding.");
+    if (!bookingTime) {
+        alert("Please select your booking date and time.");
+        return;
+    }
+
+    const selectedDate = new Date(bookingTime);
+    if (Number.isNaN(selectedDate.getTime())) {
+        alert("Please select a valid booking date and time.");
+        return;
+    }
+
+    if (selectedDate.getTime() < Date.now()) {
+        alert("Booking date and time cannot be in the past.");
         return;
     }
 
@@ -267,46 +277,51 @@ function sendCartToServer() {
         return;
     }
 
-    // Calculate totals
-    let subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    let bookingFee = 0; // if free, set 0
-    let tax = subtotal * 0.05; // example 5% tax
-    let totalCost = subtotal + bookingFee + tax;
+    if (typeof window.saveFoodHubOrder !== "function") {
+        alert("Order service is still loading. Please try again in a moment.");
+        return;
+    }
 
-    const dataToSend = {
-        name: user.name,
-        email: user.email,
-        table_number: parseInt(tableNumber),
-        booking_time: bookingTimeFormatted,
-        items: cart.map(item => ({
-            name: item.name,
-            count: item.quantity
-        })),
-        subtotal: subtotal,
-        booking_fee: bookingFee,
-        tax: tax,
-        total_cost: totalCost
-    };
+    const button = document.querySelector(".table-Booking-btn");
+    if (button) {
+        button.disabled = true;
+        button.textContent = "Placing Order...";
+    }
 
-    fetch('store_cart.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dataToSend)
-    })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            alert("Your table and food has been booked successfully!");
-            clearCart();
-            window.location.href = "FoodHub.html";
-        } else {
-            alert("Error: " + data.message);
+    try {
+        const { subtotal, deliveryFee, tax, total } = getCartTotals();
+
+        const orderData = {
+            customerName: (JSON.parse(localStorage.getItem("userInfo") || "{}").name) || "",
+            tableNumber: tableNumber,
+            bookingTime: selectedDate.toISOString(),
+            items: cart.map(item => ({
+                itemId: item.id,
+                name: item.name,
+                unitPrice: Number(item.price),
+                quantity: Number(item.quantity),
+                itemTotal: Number(item.price) * Number(item.quantity)
+            })),
+            subtotal: subtotal,
+            bookingFee: deliveryFee,
+            tax: tax,
+            totalCost: total
+        };
+
+        const orderRef = await window.saveFoodHubOrder(orderData);
+
+        alert("Your table and food have been booked successfully! Order ID: " + orderRef.id);
+        clearCart();
+        window.location.href = "FoodHub.html";
+    } catch (error) {
+        console.error("FoodHub order failed:", error);
+        alert("Failed to place the order: " + (error.message || "Please try again."));
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = "Proceed to Book Table";
         }
-    })
-    .catch(err => {
-        console.error(err);
-        alert("Failed to place the order.");
-    });
+    }
 }
 
 // Export functions for use in other pages
